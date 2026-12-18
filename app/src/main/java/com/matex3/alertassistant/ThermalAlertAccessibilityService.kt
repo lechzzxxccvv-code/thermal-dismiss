@@ -8,7 +8,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 class ThermalAlertAccessibilityService : AccessibilityService() {
 
     private var lastClickTimeMs = 0L
-    private val targetLabels = listOf("موافق", "OK", "Ok", "ok", "موافقة", "Dismiss")
+    private val targetLabels = listOf("موافق", "موافقة", "OK", "Ok", "ok", "Dismiss")
     private val allowedPackages = setOf(
         "android",
         "com.android.systemui",
@@ -26,29 +26,30 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastClickTimeMs < 120L) return
 
-        val sourceRoot = event.source ?: rootInActiveWindow ?: return
-        if (isExactThermalAlert(sourceRoot) && tryClickConfirm(sourceRoot, now)) return
+        val sourceRoot = event.source
+        if (sourceRoot != null && hasPhraseFast(sourceRoot, 0) && tryClickConfirm(sourceRoot, now)) {
+            return
+        }
 
         val activeRoot = rootInActiveWindow
-        if (activeRoot != null && activeRoot != sourceRoot && isExactThermalAlert(activeRoot)) {
+        if (activeRoot != null && activeRoot != sourceRoot && hasPhraseFast(activeRoot, 0)) {
             tryClickConfirm(activeRoot, now)
         }
     }
 
-    private fun isExactThermalAlert(root: AccessibilityNodeInfo): Boolean {
-        val sb = StringBuilder()
-        collectText(root, sb, 0)
-        val normalized = sb.toString().replace(Regex("\\s+"), " ").trim()
-        return normalized.contains(targetPhrase)
-    }
+    private fun hasPhraseFast(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+        if (node == null || depth > 8) return false
 
-    private fun collectText(node: AccessibilityNodeInfo?, out: StringBuilder, depth: Int) {
-        if (node == null || depth > 8) return
-        node.text?.let { out.append(it).append(' ') }
-        node.contentDescription?.let { out.append(it).append(' ') }
+        val text = node.text?.toString()
+        if (text != null && text.contains(targetPhrase)) return true
+
+        val desc = node.contentDescription?.toString()
+        if (desc != null && desc.contains(targetPhrase)) return true
+
         for (i in 0 until node.childCount) {
-            collectText(node.getChild(i), out, depth + 1)
+            if (hasPhraseFast(node.getChild(i), depth + 1)) return true
         }
+        return false
     }
 
     private fun tryClickConfirm(root: AccessibilityNodeInfo, now: Long): Boolean {
