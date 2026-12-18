@@ -8,14 +8,16 @@ import android.view.accessibility.AccessibilityNodeInfo
 class ThermalAlertAccessibilityService : AccessibilityService() {
 
     private var lastClickTimeMs = 0L
-    private val targetLabels = listOf("موافق", "موافقة", "OK", "Ok", "ok", "Dismiss")
+    private val labelOkAr = "\u0645\u0648\u0627\u0641\u0642"
+    private val labelOkAr2 = "\u0645\u0648\u0627\u0641\u0642\u0629"
+    private val targetLabels by lazy { listOf(labelOkAr, labelOkAr2, "OK", "Ok", "ok", "Dismiss") }
     private val allowedPackages = setOf(
         "android",
         "com.android.systemui",
         "com.huawei.systemmanager",
         "com.hihonor.systemmanager"
     )
-    private val targetPhrase = "درجة حرارة الهاتف منخفضة للغاية"
+    private val targetPhrase = "\u062f\u0631\u062c\u0629 \u062d\u0631\u0627\u0631\u0629 \u0627\u0644\u0647\u0627\u062a\u0641 \u0645\u0646\u062e\u0641\u0636\u0629 \u0644\u0644\u063a\u0627\u064a\u0629"
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
