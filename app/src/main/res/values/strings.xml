@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Mate X3 Alert Assistant</string>
+    <string name="accessibility_service_name">مساعد تنبيه Mate X3</string>
+    <string name="accessibility_service_description">يراقب نص تحذير الحرارة المحدد فقط، ويحاول الضغط على زر موافق الخاص به.</string>
+</resources>
