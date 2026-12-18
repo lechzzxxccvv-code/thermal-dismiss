@@ -15,24 +15,26 @@ jobs:
       - name: Build Debug APK
         run: |
           set -e
-          PROJECT_DIR="."
-          if [ ! -f "gradlew" ]; then
-            FOUND_GRADLEW=$(find . -maxdepth 3 -name "gradlew" -type f | head -n 1 || true)
-            if [ -n "$FOUND_GRADLEW" ]; then
-              PROJECT_DIR=$(dirname "$FOUND_GRADLEW")
+          ls -la
+          PROJ_DIR="."
+          if [ ! -f "settings.gradle" ] && [ ! -f "settings.gradle.kts" ]; then
+            FOUND=$(find . -maxdepth 3 \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -type f | head -n 1 || true)
+            if [ -n "$FOUND" ]; then
+              PROJ_DIR=$(dirname "$FOUND")
             fi
           fi
-          cd "$PROJECT_DIR"
+          cd "$PROJ_DIR"
           SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "sdk.dir=$SDK_PATH" > local.properties
-          if [ -f "gradlew" ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug --no-daemon
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
           else
-            sudo apt-get update -qq && sudo apt-get install -y -qq gradle >/dev/null
-            gradle assembleDebug --no-daemon
+            echo "ERROR: gradlew missing in $PROJ_DIR"
+            ls -la
+            exit 1
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: ThermalDismiss-debug-apk
-          path: "**/build/outputs/apk/debug/app-debug.apk"
+          path: "**/app/build/outputs/apk/debug/app-debug.apk"
