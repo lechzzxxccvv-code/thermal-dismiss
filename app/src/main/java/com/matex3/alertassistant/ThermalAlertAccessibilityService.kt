@@ -9,19 +9,45 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
 
     private var lastClickTimeMs = 0L
     private val targetLabels = listOf("موافق", "OK", "Ok", "ok", "موافقة", "Dismiss")
+    private val allowedPackages = setOf(
+        "android",
+        "com.android.systemui",
+        "com.huawei.systemmanager",
+        "com.hihonor.systemmanager"
+    )
+    private val targetPhrase = "درجة حرارة الهاتف منخفضة للغاية"
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+
+        val pkg = event.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString().orEmpty()
+        if (pkg.isNotEmpty() && pkg !in allowedPackages) return
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastClickTimeMs < 120L) return
 
         val sourceRoot = event.source ?: rootInActiveWindow ?: return
-        if (tryClickConfirm(sourceRoot, now)) return
+        if (isExactThermalAlert(sourceRoot) && tryClickConfirm(sourceRoot, now)) return
 
         val activeRoot = rootInActiveWindow
-        if (activeRoot != null && activeRoot != sourceRoot) {
+        if (activeRoot != null && activeRoot != sourceRoot && isExactThermalAlert(activeRoot)) {
             tryClickConfirm(activeRoot, now)
+        }
+    }
+
+    private fun isExactThermalAlert(root: AccessibilityNodeInfo): Boolean {
+        val sb = StringBuilder()
+        collectText(root, sb, 0)
+        val normalized = sb.toString().replace(Regex("\\s+"), " ").trim()
+        return normalized.contains(targetPhrase)
+    }
+
+    private fun collectText(node: AccessibilityNodeInfo?, out: StringBuilder, depth: Int) {
+        if (node == null || depth > 8) return
+        node.text?.let { out.append(it).append(' ') }
+        node.contentDescription?.let { out.append(it).append(' ') }
+        for (i in 0 until node.childCount) {
+            collectText(node.getChild(i), out, depth + 1)
         }
     }
 
