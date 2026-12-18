@@ -14,10 +14,25 @@ jobs:
           java-version: '17'
       - name: Build Debug APK
         run: |
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          set -e
+          PROJECT_DIR="."
+          if [ ! -f "gradlew" ]; then
+            FOUND_GRADLEW=$(find . -maxdepth 3 -name "gradlew" -type f | head -n 1 || true)
+            if [ -n "$FOUND_GRADLEW" ]; then
+              PROJECT_DIR=$(dirname "$FOUND_GRADLEW")
+            fi
+          fi
+          cd "$PROJECT_DIR"
+          SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "sdk.dir=$SDK_PATH" > local.properties
+          if [ -f "gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq gradle >/dev/null
+            gradle assembleDebug --no-daemon
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ThermalDismiss-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: "**/build/outputs/apk/debug/app-debug.apk"
