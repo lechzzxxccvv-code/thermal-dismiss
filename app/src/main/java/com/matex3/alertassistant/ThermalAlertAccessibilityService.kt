@@ -43,9 +43,11 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         val src = event.source
         if (src != null && tryExactDismiss(src, now, pkgStr, phraseInEvent)) return
 
-        val active = rootInActiveWindow
-        if (active != null && active != src) {
-            tryExactDismiss(active, now, pkgStr, phraseInEvent)
+        if (!phraseInEvent) {
+            val active = rootInActiveWindow
+            if (active != null && active != src) {
+                tryExactDismiss(active, now, pkgStr, false)
+            }
         }
     }
 
@@ -60,7 +62,7 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         var confirmLabelHit = ""
 
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 12 || confirmTarget != null) return
+            if (node == null || depth > 11 || confirmTarget != null) return
 
             val txt = node.text?.toString()
             val desc = node.contentDescription?.toString()
