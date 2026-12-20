@@ -1,7 +1,6 @@
 package com.matex3.alertassistant
 
 import android.accessibilityservice.AccessibilityService
-import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -9,7 +8,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 class ThermalAlertAccessibilityService : AccessibilityService() {
 
     private var lastClickTimeMs = 0L
-    private val cooldownMs = 50L
+    private val cooldownMs = 15L
     private val allowedPackages = setOf(
         "android",
         "com.android.systemui",
@@ -25,38 +24,68 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         "got it",
         "close"
     )
-    private val trailingNoiseRegex = Regex("[()\\[\\]0-9\\s]+$")
-
-    private data class StrictScan(
-        var hasPhrase: Boolean = false,
-        var confirmNode: AccessibilityNodeInfo? = null,
-        var fallbackNode: AccessibilityNodeInfo? = null
-    )
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-
         val pkg = event.packageName?.toString()
         if (!pkg.isNullOrEmpty() && pkg !in allowedPackages) return
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastClickTimeMs < cooldownMs) return
 
-        val roots = listOfNotNull(rootInActiveWindow, event.source).distinct()
-        for (root in roots) {
-            if (tryStrictDismiss(root, now)) return
+        val src = event.source
+        if (src != null && tryInstantDismiss(src, now)) return
+
+        val active = rootInActiveWindow
+        if (active != null && active != src) {
+            tryInstantDismiss(active, now)
         }
     }
 
-    private fun tryStrictDismiss(root: AccessibilityNodeInfo, now: Long): Boolean {
-        val scan = StrictScan()
-        scanStrict(root, 0, scan)
-        if (!scan.hasPhrase) return false
+    private fun tryInstantDismiss(root: AccessibilityNodeInfo, now: Long): Boolean {
+        var matchedPhrase = false
+        var confirmTarget: AccessibilityNodeInfo? = null
+        var fallbackTarget: AccessibilityNodeInfo? = null
 
-        val candidate = scan.confirmNode ?: scan.fallbackNode ?: return false
-        val target = findClickableAncestor(candidate) ?: candidate
-        if (!isNodeReady(target)) return false
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 12 || confirmTarget != null) return
 
+            val txt = node.text?.toString()
+            val desc = node.contentDescription?.toString()
+
+            if (!matchedPhrase) {
+                if ((txt != null && txt.contains(targetPhrase, ignoreCase = true)) ||
+                    (desc != null && desc.contains(targetPhrase, ignoreCase = true))
+                ) {
+                    matchedPhrase = true
+                }
+            }
+
+            val t = txt?.trim().orEmpty()
+            val d = desc?.trim().orEmpty()
+            if (isConfirm(t) || isConfirm(d)) {
+                confirmTarget = clickableSelfOrParent(node)
+                return
+            }
+
+            if (fallbackTarget == null && depth <= 10 && node.isEnabled) {
+                val c = clickableSelfOrParent(node)
+                if (c != null && (t.isEmpty() || !t.contains(targetPhrase, ignoreCase = true))) {
+                    fallbackTarget = c
+                }
+            }
+
+            val n = node.childCount
+            for (i in 0 until n) {
+                walk(node.getChild(i), depth + 1)
+                if (confirmTarget != null) return
+            }
+        }
+
+        walk(root, 0)
+        if (!matchedPhrase) return false
+
+        val target = confirmTarget ?: fallbackTarget ?: return false
         if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             lastClickTimeMs = now
             return true
@@ -64,74 +93,21 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun scanStrict(node: AccessibilityNodeInfo?, depth: Int, scan: StrictScan) {
-        if (node == null || depth > 12) return
-
-        val text = node.text?.toString()
-        val desc = node.contentDescription?.toString()
-
-        if (!scan.hasPhrase) {
-            if ((text != null && text.contains(targetPhrase, ignoreCase = true)) ||
-                (desc != null && desc.contains(targetPhrase, ignoreCase = true))
-            ) {
-                scan.hasPhrase = true
-            }
-        }
-
-        if (scan.confirmNode == null) {
-            val tTrim = text?.trim().orEmpty()
-            val dTrim = desc?.trim().orEmpty()
-            if (matchesConfirmLabel(tTrim) || matchesConfirmLabel(dTrim)) {
-                val clickable = findClickableAncestor(node)
-                if (clickable != null && isNodeReady(clickable)) {
-                    scan.confirmNode = clickable
-                } else if (isNodeReady(node)) {
-                    scan.confirmNode = node
-                }
-            }
-        }
-
-        if (scan.fallbackNode == null && depth <= 10 && isNodeReady(node) && node.isClickable) {
-            val cls = node.className?.toString().orEmpty()
-            if (cls.contains("Button", ignoreCase = true) || cls.contains("TextView", ignoreCase = true)) {
-                val txt = text?.trim().orEmpty()
-                if (txt.isEmpty() || !txt.contains(targetPhrase, ignoreCase = true)) {
-                    scan.fallbackNode = node
-                }
-            }
-        }
-
-        val count = node.childCount
-        for (i in 0 until count) {
-            scanStrict(node.getChild(i), depth + 1, scan)
-        }
-    }
-
-    private fun isNodeReady(node: AccessibilityNodeInfo): Boolean {
-        if (!node.isEnabled) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && !node.isVisibleToUser) return false
-        return true
-    }
-
-    private fun matchesConfirmLabel(value: String): Boolean {
-        if (value.isEmpty()) return false
-        for (label in confirmLabels) {
-            if (value.equals(label, ignoreCase = true)) return true
-        }
-        val norm = value.lowercase().replace(trailingNoiseRegex, "").trim()
-        for (label in confirmLabels) {
-            if (norm == label || norm.startsWith("$label ")) return true
+    private fun isConfirm(v: String): Boolean {
+        if (v.isEmpty()) return false
+        for (lbl in confirmLabels) {
+            if (v.equals(lbl, ignoreCase = true) || v.startsWith("$lbl ", ignoreCase = true)) return true
         }
         return false
     }
 
-    private fun findClickableAncestor(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        var current = node
-        var depth = 0
-        while (current != null && depth < 8) {
-            if (current.isClickable && isNodeReady(current)) return current
-            current = current.parent
-            depth++
+    private fun clickableSelfOrParent(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = node
+        var d = 0
+        while (cur != null && d < 7) {
+            if (cur.isClickable && cur.isEnabled) return cur
+            cur = cur.parent
+            d++
         }
         return null
     }
