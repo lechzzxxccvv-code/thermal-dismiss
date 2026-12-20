@@ -30,6 +30,11 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        val eventType = event.eventType
+        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) return
+
         val pkg = event.packageName?.toString()
         if (!pkg.isNullOrEmpty() && pkg !in allowedPackages) return
 
@@ -80,7 +85,7 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
             val matchedLabel = confirmMatch(t) ?: confirmMatch(d)
             if (matchedLabel != null) {
                 val clickable = clickableSelfOrParent(node)
-                if (clickable != null && clickable.isEnabled) {
+                if (clickable != null && clickable.isEnabled && clickable.isVisibleToUser) {
                     confirmTarget = clickable
                     confirmLabelHit = matchedLabel
                     return
@@ -124,7 +129,7 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         var cur: AccessibilityNodeInfo? = node
         var d = 0
         while (cur != null && d < 6) {
-            if (cur.isClickable && cur.isEnabled) return cur
+            if (cur.isClickable && cur.isEnabled && cur.isVisibleToUser) return cur
             cur = cur.parent
             d++
         }
