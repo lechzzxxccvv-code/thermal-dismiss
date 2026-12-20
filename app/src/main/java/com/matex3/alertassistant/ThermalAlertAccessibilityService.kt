@@ -8,8 +8,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 class ThermalAlertAccessibilityService : AccessibilityService() {
 
     private var lastClickTimeMs = 0L
-    private var lastDismissedSig = ""
+    private var lastDismissedKey = ""
     private val cooldownMs = 0L
+    private val dedupeWindowMs = 600L
     private val allowedPackages = setOf(
         "android",
         "com.android.systemui",
@@ -25,6 +26,7 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         "got it",
         "close"
     )
+    private val trailingNoiseRegex = Regex("[()\\[\\]0-9\\s]+$")
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -36,17 +38,18 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
 
         val eventTextJoined = event.text?.joinToString(" ").orEmpty()
         val phraseInEvent = eventTextJoined.contains(targetPhrase, ignoreCase = true)
+        val pkgStr = pkg.orEmpty()
 
         val src = event.source
-        if (src != null && tryStrictFastDismiss(src, now, pkg.orEmpty(), phraseInEvent)) return
+        if (src != null && tryExactDismiss(src, now, pkgStr, phraseInEvent)) return
 
         val active = rootInActiveWindow
         if (active != null && active != src) {
-            tryStrictFastDismiss(active, now, pkg.orEmpty(), phraseInEvent)
+            tryExactDismiss(active, now, pkgStr, phraseInEvent)
         }
     }
 
-    private fun tryStrictFastDismiss(
+    private fun tryExactDismiss(
         root: AccessibilityNodeInfo,
         now: Long,
         pkg: String,
@@ -54,8 +57,7 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
     ): Boolean {
         var matchedPhrase = phraseInEvent
         var confirmTarget: AccessibilityNodeInfo? = null
-        var fallbackTarget: AccessibilityNodeInfo? = null
-        val sigBuilder = StringBuilder(pkg)
+        var confirmLabelHit = ""
 
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 12 || confirmTarget != null) return
@@ -71,21 +73,15 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (depth <= 4 && !txt.isNullOrBlank()) {
-                sigBuilder.append('|').append(txt.take(24))
-            }
-
             val t = txt?.trim().orEmpty()
             val d = desc?.trim().orEmpty()
-            if (isConfirm(t) || isConfirm(d)) {
-                confirmTarget = clickableSelfOrParent(node)
-                return
-            }
-
-            if (fallbackTarget == null && depth <= 10 && node.isEnabled) {
-                val c = clickableSelfOrParent(node)
-                if (c != null && (t.isEmpty() || !t.contains(targetPhrase, ignoreCase = true))) {
-                    fallbackTarget = c
+            val matchedLabel = confirmMatch(t) ?: confirmMatch(d)
+            if (matchedLabel != null) {
+                val clickable = clickableSelfOrParent(node)
+                if (clickable != null && clickable.isEnabled) {
+                    confirmTarget = clickable
+                    confirmLabelHit = matchedLabel
+                    return
                 }
             }
 
@@ -97,35 +93,35 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         }
 
         walk(root, 0)
-        if (!matchedPhrase) return false
+        if (!matchedPhrase || confirmTarget == null) return false
 
-        val sig = sigBuilder.toString()
-        if (sig == lastDismissedSig && now - lastClickTimeMs < 120L) return false
+        val key = "$pkg|$targetPhrase|$confirmLabelHit"
+        if (key == lastDismissedKey && now - lastClickTimeMs < dedupeWindowMs) return true
 
-        val target = confirmTarget ?: fallbackTarget ?: return false
+        val target = confirmTarget ?: return false
         if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             lastClickTimeMs = now
-            lastDismissedSig = sig
+            lastDismissedKey = key
             return true
         }
         return false
     }
 
-    private fun isConfirm(v: String): Boolean {
-        if (v.isEmpty()) return false
-        val norm = v.lowercase().replace(Regex("[()\\[\\]0-9\\s]+$"), "").trim()
+    private fun confirmMatch(v: String): String? {
+        if (v.isEmpty()) return null
+        val norm = v.lowercase().replace(trailingNoiseRegex, "").trim()
         for (lbl in confirmLabels) {
             if (v.equals(lbl, ignoreCase = true) || norm == lbl || norm.startsWith("$lbl ")) {
-                return true
+                return lbl
             }
         }
-        return false
+        return null
     }
 
     private fun clickableSelfOrParent(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         var cur: AccessibilityNodeInfo? = node
         var d = 0
-        while (cur != null && d < 8) {
+        while (cur != null && d < 6) {
             if (cur.isClickable && cur.isEnabled) return cur
             cur = cur.parent
             d++
