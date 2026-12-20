@@ -1,6 +1,7 @@
 package com.matex3.alertassistant
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -8,7 +9,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 class ThermalAlertAccessibilityService : AccessibilityService() {
 
     private var lastClickTimeMs = 0L
-    private val cooldownMs = 40L
+    private val cooldownMs = 50L
     private val allowedPackages = setOf(
         "android",
         "com.android.systemui",
@@ -26,7 +27,7 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
     )
     private val trailingNoiseRegex = Regex("[()\\[\\]0-9\\s]+$")
 
-    private data class ScanResult(
+    private data class StrictScan(
         var hasPhrase: Boolean = false,
         var confirmNode: AccessibilityNodeInfo? = null,
         var fallbackNode: AccessibilityNodeInfo? = null
@@ -41,21 +42,21 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastClickTimeMs < cooldownMs) return
 
-        val activeRoot = rootInActiveWindow
-        if (activeRoot != null && tryFastDismiss(activeRoot, now)) return
-
-        val sourceRoot = event.source
-        if (sourceRoot != null && sourceRoot != activeRoot) {
-            tryFastDismiss(sourceRoot, now)
+        val roots = listOfNotNull(rootInActiveWindow, event.source).distinct()
+        for (root in roots) {
+            if (tryStrictDismiss(root, now)) return
         }
     }
 
-    private fun tryFastDismiss(root: AccessibilityNodeInfo, now: Long): Boolean {
-        val scan = ScanResult()
-        scanTreeSinglePass(root, 0, scan)
+    private fun tryStrictDismiss(root: AccessibilityNodeInfo, now: Long): Boolean {
+        val scan = StrictScan()
+        scanStrict(root, 0, scan)
         if (!scan.hasPhrase) return false
 
-        val target = scan.confirmNode ?: scan.fallbackNode ?: return false
+        val candidate = scan.confirmNode ?: scan.fallbackNode ?: return false
+        val target = findClickableAncestor(candidate) ?: candidate
+        if (!isNodeReady(target)) return false
+
         if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             lastClickTimeMs = now
             return true
@@ -63,7 +64,7 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun scanTreeSinglePass(node: AccessibilityNodeInfo?, depth: Int, scan: ScanResult) {
+    private fun scanStrict(node: AccessibilityNodeInfo?, depth: Int, scan: StrictScan) {
         if (node == null || depth > 12) return
 
         val text = node.text?.toString()
@@ -81,11 +82,16 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
             val tTrim = text?.trim().orEmpty()
             val dTrim = desc?.trim().orEmpty()
             if (matchesConfirmLabel(tTrim) || matchesConfirmLabel(dTrim)) {
-                scan.confirmNode = findClickableAncestor(node) ?: if (node.isEnabled) node else null
+                val clickable = findClickableAncestor(node)
+                if (clickable != null && isNodeReady(clickable)) {
+                    scan.confirmNode = clickable
+                } else if (isNodeReady(node)) {
+                    scan.confirmNode = node
+                }
             }
         }
 
-        if (scan.fallbackNode == null && depth <= 10 && node.isClickable && node.isEnabled) {
+        if (scan.fallbackNode == null && depth <= 10 && isNodeReady(node) && node.isClickable) {
             val cls = node.className?.toString().orEmpty()
             if (cls.contains("Button", ignoreCase = true) || cls.contains("TextView", ignoreCase = true)) {
                 val txt = text?.trim().orEmpty()
@@ -95,13 +101,16 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (scan.hasPhrase && scan.confirmNode != null) return
-
         val count = node.childCount
         for (i in 0 until count) {
-            scanTreeSinglePass(node.getChild(i), depth + 1, scan)
-            if (scan.hasPhrase && scan.confirmNode != null) return
+            scanStrict(node.getChild(i), depth + 1, scan)
         }
+    }
+
+    private fun isNodeReady(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isEnabled) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && !node.isVisibleToUser) return false
+        return true
     }
 
     private fun matchesConfirmLabel(value: String): Boolean {
@@ -120,7 +129,7 @@ class ThermalAlertAccessibilityService : AccessibilityService() {
         var current = node
         var depth = 0
         while (current != null && depth < 8) {
-            if (current.isClickable && current.isEnabled) return current
+            if (current.isClickable && isNodeReady(current)) return current
             current = current.parent
             depth++
         }
